@@ -122,13 +122,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ "${RELEASE_PLEASE_CREATED}" = "true" ] && [ -n "${RELEASE_PLEASE_TAG}" ]; then
-            # Release Please just created this tag and GitHub Release.
-            TAG="${RELEASE_PLEASE_TAG}"
-            SOURCE="release-please"
-          elif [ "${EVENT_NAME}" = "push" ] && [[ "${REF_NAME}" == v* ]]; then
+          if [ "${EVENT_NAME}" = "push" ] && [[ "${REF_NAME}" == v* ]]; then
             TAG="${REF_NAME}"
             SOURCE="tag"
+          elif [ "${RELEASE_PLEASE_CREATED}" = "true" ]; then
+            # Release Please just created this tag and GitHub Release. v5 can
+            # report release_created without tag_name, so fall back to the tag
+            # it pointed at HEAD instead of dying on an empty version.
+            TAG="${RELEASE_PLEASE_TAG}"
+            if [ -z "${TAG}" ]; then
+              TAG="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
+            fi
+            SOURCE="release-please"
           else
             TAG="v${INPUT_VERSION#v}"
             SOURCE="dispatch"
