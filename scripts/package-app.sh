@@ -111,11 +111,42 @@ if [ -n "${BUILD_NUMBER}" ]; then
     echo "Stamped CFBundleVersion: ${BUILD_NUMBER}"
 fi
 
+# Re-sign Sparkle's nested helpers inside-out before signing the app. Sparkle
+# ships ad-hoc signed; a Developer-ID app that loads ad-hoc nested code is
+# rejected by dyld under the hardened runtime with "mapping process and mapped
+# file (non-platform) have different Team IDs". Do not use --deep here: it
+# applies the app's sandbox entitlements to Sparkle's helpers and strips the
+# Downloader service's own entitlements.
+sign_sparkle_framework() {
+    local framework="$1"
+    local identity="$2"
+    local -a sign_args=(--force --options runtime --sign "${identity}")
+    if [ "${identity}" != "-" ]; then
+        sign_args+=(--timestamp)
+    fi
+
+    local helper
+    for helper in \
+        "Versions/B/XPCServices/Installer.xpc" \
+        "Versions/B/Autoupdate" \
+        "Versions/B/Updater.app"; do
+        codesign "${sign_args[@]}" "${framework}/${helper}"
+    done
+    codesign "${sign_args[@]}" --preserve-metadata=entitlements \
+        "${framework}/Versions/B/XPCServices/Downloader.xpc"
+    codesign "${sign_args[@]}" "${framework}"
+}
+
+if [ -d "${FRAMEWORKS_DIR}/Sparkle.framework" ]; then
+    echo "Signing Sparkle.framework and its helpers with '${SIGN_IDENTITY}'..."
+    sign_sparkle_framework "${FRAMEWORKS_DIR}/Sparkle.framework" "${SIGN_IDENTITY}"
+fi
+
 if [ "${SIGN_IDENTITY}" = "-" ]; then
     echo "warning: signing ad-hoc. macOS treats every build as a different app, so Keychain credentials and permissions do not carry over." >&2
     echo "         Set SIGN_IDENTITY (or add scripts/signing.local) to a Developer ID or Apple Development identity." >&2
     echo "Signing ${APP_BUNDLE} ad-hoc with entitlements..."
-    codesign --force --deep --sign - --entitlements Dispatch.entitlements "${APP_BUNDLE}"
+    codesign --force --options runtime --sign - --entitlements Dispatch.entitlements "${APP_BUNDLE}"
 else
     echo "Signing ${APP_BUNDLE} with identity '${SIGN_IDENTITY}'..."
     codesign --force --options runtime --timestamp \
@@ -125,6 +156,10 @@ fi
 
 echo "Verifying ${APP_BUNDLE} code signature..."
 codesign --verify --deep --strict "${APP_BUNDLE}"
+# --deep verification checks each signature in isolation, so it accepts an app
+# whose nested code belongs to a different Team ID. Enforce the rule dyld
+# actually applies at launch.
+"${SCRIPT_DIR}/verify-app-signatures.sh" "${APP_BUNDLE}"
 
 echo "Architectures: $(lipo -archs "${MACOS_DIR}/Dispatch")"
 echo "Bundle size:   $(du -sh "${APP_BUNDLE}" | cut -f1)"

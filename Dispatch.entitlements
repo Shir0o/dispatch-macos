@@ -8,5 +8,12 @@
 	<true/>
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<!-- Sparkle's Installer XPC service runs outside the sandbox to install
+	     updates. The app must be allowed to look up its two Mach services. -->
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>com.shir0o.Dispatch-spks</string>
+		<string>com.shir0o.Dispatch-spki</string>
+	</array>
 </dict>
 </plist>

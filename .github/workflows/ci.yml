@@ -41,6 +41,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ steps.toolchain.outputs.version }}-
 
+      - name: Verify packaging signature guard
+        run: ./scripts/tests/verify-app-signatures.test.sh
+
+      - name: Verify Sparkle sandbox configuration
+        run: ./scripts/tests/sparkle-sandbox-config.test.sh
+
       - name: Build (Swift 6 strict concurrency)
         run: swift build --build-tests
 
