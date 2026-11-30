@@ -39,5 +39,7 @@
 	<string>CDq5uMjMwj9zaRN2l6JF7Ll2nHh4l7Y/K/pL4LAIKy0=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
 </dict>
 </plist>
