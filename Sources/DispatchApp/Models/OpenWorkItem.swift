@@ -69,7 +69,8 @@ public struct OpenWorkGroup: Hashable, Sendable {
 /// The payload of one successful Open Work fetch.
 public struct OpenWorkFetchResult: Hashable, Sendable {
     public let items: [OpenWorkItem]
-    /// GitHub's `total_count`, capped by GitHub at 1,000.
+    /// Sum of GitHub's `total_count` for the issue and pull-request searches,
+    /// each capped by GitHub at 1,000.
     public let matchedCount: Int
     /// Unique items returned, after deduplication.
     public let fetchedCount: Int

@@ -100,67 +100,89 @@ public final class GitHubService: Sendable {
     // MARK: - Open Work
 
     /// Fetches every open issue and pull request that involves the authenticated
-    /// user, using one search query with its own pagination.
+    /// user, using one search per resource type.
+    ///
+    /// GitHub rejects a combined issue/pull-request search for fine-grained and
+    /// GitHub App user tokens with HTTP 422 ("Query must include 'is:issue' or
+    /// 'is:pull-request'"), so both types are searched separately and merged.
+    /// Classic tokens accept the same two searches, so one code path serves both.
     ///
     /// Pages are followed through the `Link: rel="next"` header, up to four
-    /// pages (400 items). Any non-2xx response on any page throws; a 404 is not
-    /// an empty success. Duplicates across pages are dropped, keeping the first
-    /// occurrence in page order.
+    /// pages per search (400 items overall). Any non-2xx response on any page
+    /// throws; a 404 is not an empty success. Duplicates are dropped, keeping the
+    /// first occurrence, and the merged list is ordered most recently updated
+    /// first.
     public func fetchOpenWork() async throws -> OpenWorkFetchResult {
-        let maxPages = 4
+        let maxPagesPerSearch = 4
         let maxItems = 400
-
-        guard var components = URLComponents(string: "\(baseURL)/search/issues") else {
-            throw OpenWorkFetchError.transport
-        }
-        components.queryItems = [
-            URLQueryItem(name: "q", value: "is:open involves:@me"),
-            URLQueryItem(name: "sort", value: "updated"),
-            URLQueryItem(name: "order", value: "desc"),
-            URLQueryItem(name: "per_page", value: "100")
-        ]
-        guard let firstPageURL = components.url else {
-            throw OpenWorkFetchError.transport
-        }
+        // Pull requests are searched first so a heavy issue load cannot hide
+        // review work at the 400-item cap.
+        let qualifiers = ["is:pull-request", "is:issue"]
 
         do {
-            var nextPage: String? = firstPageURL.absoluteString
-            var pageIndex = 0
-            var matchedCount = 0
             var items: [OpenWorkItem] = []
             var seenKeys = Set<String>()
+            var matchedCount = 0
+            var hasMoreBeyondCap = false
 
-            while let currentPage = nextPage, pageIndex < maxPages {
-                let (data, response) = try await makeRequest(endpoint: currentPage)
-                try Self.validate(response: response, data: data, context: "open work search")
-
-                let page: OpenWorkSearchResponse
-                do {
-                    page = try JSONDecoder().decode(OpenWorkSearchResponse.self, from: data)
-                } catch {
-                    throw OpenWorkFetchError.decoding
+            for qualifier in qualifiers {
+                guard let firstPageURL = Self.searchURL(qualifier: qualifier) else {
+                    throw OpenWorkFetchError.transport
                 }
 
-                if pageIndex == 0 {
-                    matchedCount = page.total_count
-                }
+                var nextPage: String? = firstPageURL.absoluteString
+                var pageIndex = 0
 
-                for payload in page.items {
-                    guard let item = Self.mapOpenWorkItem(payload) else { continue }
-                    if seenKeys.insert(item.key).inserted {
-                        items.append(item)
+                while let currentPage = nextPage, pageIndex < maxPagesPerSearch {
+                    let (data, response) = try await makeRequest(endpoint: currentPage)
+                    try Self.validate(response: response, data: data, context: "open work search")
+
+                    let page: OpenWorkSearchResponse
+                    do {
+                        page = try JSONDecoder().decode(OpenWorkSearchResponse.self, from: data)
+                    } catch {
+                        throw OpenWorkFetchError.decoding
                     }
+
+                    // Page one supplies the per-search match count even when the
+                    // item cap is already full, so the header stays accurate.
+                    if pageIndex == 0 {
+                        matchedCount += page.total_count
+                    }
+
+                    var reachedCap = false
+                    for payload in page.items {
+                        if items.count >= maxItems {
+                            hasMoreBeyondCap = true
+                            reachedCap = true
+                            break
+                        }
+                        guard let item = Self.mapOpenWorkItem(payload) else { continue }
+                        if seenKeys.insert(item.key).inserted {
+                            items.append(item)
+                        }
+                    }
+
+                    nextPage = Self.nextPageURL(from: response)
+                    pageIndex += 1
+
+                    if reachedCap { break }
                 }
 
-                nextPage = Self.nextPageURL(from: response)
-                pageIndex += 1
+                if nextPage != nil {
+                    hasMoreBeyondCap = true
+                }
             }
 
-            // Page four advertising a next link means GitHub has more work than
-            // the 400-item cap can show.
-            let hasMoreAfterCap = pageIndex >= maxPages && nextPage != nil
-            let truncated = matchedCount > maxItems || hasMoreAfterCap
-            let complete = !truncated && nextPage == nil
+            items.sort { lhs, rhs in
+                if lhs.updatedAt != rhs.updatedAt {
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                return lhs.key < rhs.key
+            }
+
+            let truncated = matchedCount > maxItems || hasMoreBeyondCap
+            let complete = !truncated
 
             return OpenWorkFetchResult(
                 items: items,
@@ -174,6 +196,21 @@ public final class GitHubService: Sendable {
         } catch {
             throw Self.openWorkError(from: error)
         }
+    }
+
+    /// Builds one typed search URL. The `is:issue` / `is:pull-request` qualifier
+    /// is mandatory for fine-grained and GitHub App user tokens.
+    private static func searchURL(qualifier: String) -> URL? {
+        guard var components = URLComponents(string: "https://api.github.com/search/issues") else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: "is:open involves:@me \(qualifier)"),
+            URLQueryItem(name: "sort", value: "updated"),
+            URLQueryItem(name: "order", value: "desc"),
+            URLQueryItem(name: "per_page", value: "100")
+        ]
+        return components.url
     }
 
     /// Maps the underlying GitHub, auth and URL errors onto the Open Work error

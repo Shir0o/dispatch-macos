@@ -282,7 +282,7 @@ struct OpenWorkViewStateTests {
 
         let presentation = make(status, visible: 400, hidden: 3)
 
-        #expect(presentation.truncationText == "400 fetched of 1200 matched (400-item cap; GitHub reports at most 1,000)")
+        #expect(presentation.truncationText == "400 fetched of 1200 matched (400-item cap; GitHub reports at most 1,000 per search)")
     }
 
     @Test("Truncation is suppressed for the disconnected row")

@@ -76,7 +76,7 @@ public struct OpenWorkPresentation: Sendable, Equatable {
         // Truncation is disclosed whenever the last successful run hit the cap.
         self.truncationText = status.truncated && !Self.isDisconnected(status)
             ? "\(status.fetchedCount) fetched of \(status.matchedCount) matched "
-                + "(400-item cap; GitHub reports at most 1,000)"
+                + "(400-item cap; GitHub reports at most 1,000 per search)"
             : nil
 
         if Self.isDisconnected(status) {
