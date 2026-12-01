@@ -54,7 +54,7 @@ Software developers are constantly context-switching between asynchronous person
   * `Cmd+Shift+A`: Dispatch the selected item to a local coding agent
   * `Cmd+Z`: Undo the last Open Work hide while the banner is visible
 * **Non-Destructive Invariant:** Fast triage (`e`) archives personal inbox messages or hides Open Work locally. It **never** mutates public GitHub issue states (closing an issue remains an explicit action).
-* **GitHub Open Work:** One involvement query replaces both the notification feed and the backfill. Dispatch imports every open issue and pull request involving you — authored, assigned, mentioned, or commented on — groups it by repository, and refreshes it every 15 minutes after you first open the workspace. There is no repository configuration, no unread state, and no silent truncation. See [GitHub Open Work](#github-open-work).
+* **GitHub Open Work:** One involvement scope replaces both the notification feed and the backfill. Dispatch imports every open issue and pull request involving you — authored, assigned, mentioned, or commented on — groups it by repository, and refreshes it every 15 minutes after you first open the workspace. There is no repository configuration, no unread state, and no silent truncation. See [GitHub Open Work](#github-open-work).
 * **Local Coding Agent Dispatch (`Cmd+Shift+A`):**
   * Bundles issue title, reproduction steps, comments, labels, and local repo paths into a structured markdown prompt.
   * Dispatches the prompt to `NSPasteboard.general` and activates your configured local CLI agent (`claude`, `opencode`, `antigravity`) in your favorite terminal or IDE (Terminal, iTerm2, Ghostty, VS Code).
@@ -70,18 +70,18 @@ Software developers are constantly context-switching between asynchronous person
 
 ## GitHub Open Work
 
-The GitHub workspace is one **Open Work** list, not a notification inbox. It runs one GitHub search — `is:open involves:@me`, sorted by most recently updated — and holds the result in memory.
+The GitHub workspace is one **Open Work** list, not a notification inbox. It runs two GitHub searches — `is:open involves:@me is:issue` and `is:open involves:@me is:pull-request`, sorted by most recently updated — merges the results, and holds them in memory. The split is required: GitHub rejects a combined issue/pull-request query for fine-grained and GitHub App user tokens.
 
 * **Scope:** every open issue and pull request this token can read that involves the authenticated user: authored, assigned, mentioned, or commented on.
 * **Not included:** subscription-only items and review requests that do not otherwise involve you. GitHub's `involves:@me` qualifier does not cover them, so they will not appear.
 * **Refresh:** the first time you open the GitHub workspace in a launch, Dispatch fetches immediately; after that it refreshes every 15 minutes while the app is running. The header's Refresh button is always available.
 * **No unread state:** imported work is never counted as unread. The GitHub sidebar row shows a neutral “N open items” count, not a badge.
 * **Grouping:** items are grouped by repository, newest first, with a visible count per repository. This version has no search box, kind filter, or repository-level hide.
-* **400-item cap:** Dispatch fetches at most 400 items and follows at most four pages. When more work matches, the header discloses how many were fetched and how many matched; GitHub itself reports at most 1,000. A truncated success still replaces the list but never drops hidden keys.
+* **400-item cap:** Dispatch fetches at most 400 items and follows at most four pages per search. When more work matches, the header discloses how many were fetched and how many matched; GitHub itself reports at most 1,000 per search. A truncated success still replaces the list but never drops hidden keys.
 * **Failures keep the list:** a failed refresh leaves the previous items, counts, and last-success time in place, keeps hidden items hidden, and shows the matching action — “Update token” for 401, “Retry at HH:MM” for a 403 with a reset time, “Update token” for a 403 without one, and “Retry” for server, decoding, transport, and not-found errors. A first-run failure shows the error instead of an empty “caught up” state.
 * **Hiding is local:** “Hide from Open Work” (`e`) removes a row on this Mac, persists the key across relaunch, and offers Undo for six seconds (`Cmd+Z` also works while the banner is alive). There is no per-item restore; “Clear all hidden keys” is the bulk inverse. Hidden keys are keyed on `owner/repo#number`, so a repository rename or transfer can resurrect an old hide.
 * **Detail and dispatch:** the detail pane shows the issue or pull request body and comment timeline, “Open on GitHub”, “Hide from Open Work”, and `Cmd+Shift+A` dispatch. If the detail fetch fails, the alert offers “Send title only” so the prompt still goes out.
-* **Tokens:** a classic PAT with `repo` read scope sees the full involvement set. Fine-grained PATs and SSO-protected organizations may return a smaller set; the view states that the scope is whatever the token can read. Explicit fine-grained and SSO support is a documented v1 limitation.
+* **Tokens:** a classic PAT with `repo` read scope and a fine-grained PAT both work; each sees the involvement set its permissions allow, and the view states that the scope is whatever the token can read. SSO-protected organizations may return a smaller set; explicit SSO support is a documented v1 limitation.
 
 ### Shortcuts
 

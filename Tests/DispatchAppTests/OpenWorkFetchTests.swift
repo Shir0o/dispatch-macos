@@ -33,10 +33,12 @@ private final class OpenWorkRequestRecorder: @unchecked Sendable {
 
 private let openWorkSearchPath = "/search/issues"
 
-private func openWorkSearchPageURL(page: Int) -> String {
+private func openWorkSearchPageURL(qualifier: String, page: Int) -> String {
     "https://api.github.com/search/issues"
-        + "?q=is%3Aopen%20involves%3A%40me&sort=updated&order=desc&per_page=100&page=\(page)"
+        + "?q=is%3Aopen%20involves%3A%40me%20\(qualifier)&sort=updated&order=desc&per_page=100&page=\(page)"
 }
+
+private let emptySearchPage = #"{"total_count": 0, "incomplete_results": false, "items": []}"#
 
 private struct OpenWorkMockPage: Sendable {
     let body: String
@@ -121,6 +123,7 @@ private func makeItemsPage(
 private func registerOpenWorkPages(
     recorder: OpenWorkRequestRecorder,
     pages: [Int: OpenWorkMockPage],
+    pullRequestPages: [Int: OpenWorkMockPage]? = nil,
     fallback: OpenWorkMockPage? = nil
 ) {
     MockURLProtocol.register(mockSessionID) { request in
@@ -128,14 +131,24 @@ private func registerOpenWorkPages(
         recorder.record(url)
 
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let query = components?.queryItems?.first(where: { $0.name == "q" })?.value ?? ""
+        let qualifier = query.contains("is:pull-request") ? "is:pull-request" : "is:issue"
         let pageValue = components?.queryItems?.first(where: { $0.name == "page" })?.value
         let pageNumber = pageValue.flatMap(Int.init) ?? 1
 
-        guard let page = pages[pageNumber] ?? fallback else { return nil }
+        let page: OpenWorkMockPage
+        if qualifier == "is:pull-request" && pullRequestPages == nil {
+            page = OpenWorkMockPage(body: emptySearchPage)
+        } else {
+            let selectedPages = qualifier == "is:pull-request" ? (pullRequestPages ?? [:]) : pages
+            let matched = selectedPages[pageNumber] ?? (qualifier == "is:issue" ? fallback : nil)
+            guard let matched else { return nil }
+            page = matched
+        }
 
         var headers = page.headers
         if let next = page.next {
-            headers["Link"] = "<\(openWorkSearchPageURL(page: next))>; rel=\"next\""
+            headers["Link"] = "<\(openWorkSearchPageURL(qualifier: qualifier, page: next))>; rel=\"next\""
         }
 
         guard let response = HTTPURLResponse(
@@ -208,7 +221,19 @@ struct OpenWorkFetchTests {
         #expect(result.fetchedCount == 2)
         #expect(result.truncated == false)
         #expect(result.complete == true)
-        #expect(recorder.count == 1)
+        // One request per resource type: GitHub rejects a combined query for
+        // fine-grained and GitHub App user tokens.
+        #expect(recorder.count == 2)
+
+        let searchQuery = { (url: URL) -> String? in
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "q" })?.value
+        }
+        let queries = recorder.urls.compactMap(searchQuery)
+        #expect(Set(queries) == [
+            "is:open involves:@me is:issue",
+            "is:open involves:@me is:pull-request"
+        ])
 
         let url = try #require(recorder.urls.first)
         let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -217,19 +242,69 @@ struct OpenWorkFetchTests {
         let query = Dictionary(
             uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") }
         )
-        #expect(query["q"] == "is:open involves:@me")
         #expect(query["sort"] == "updated")
         #expect(query["order"] == "desc")
         #expect(query["per_page"] == "100")
 
-        let issue = try #require(result.items.first)
+        // The merged list is ordered most recently updated first.
+        let newest = try #require(result.items.first)
+        #expect(newest.kind == .pullRequest)
+        #expect(newest.key == "owner/repo#34")
+
+        let issue = try #require(result.items.last)
         #expect(issue.key == "owner/repo#12")
         #expect(issue.repository == "Owner/Repo")
         #expect(issue.kind == .issue)
         #expect(issue.authorLogin == "octocat")
         #expect(issue.webURL.absoluteString == "https://github.com/Owner/Repo/issues/12")
-        #expect(result.items[1].kind == .pullRequest)
-        #expect(result.items[1].updatedAt > issue.updatedAt)
+        #expect(newest.updatedAt > issue.updatedAt)
+    }
+
+    @Test("Issues and pull requests are fetched with separate queries and merged")
+    func mergesIssuesAndPullRequests() async throws {
+        MockURLProtocol.reset(mockSessionID)
+        let recorder = OpenWorkRequestRecorder()
+        let issuePage = OpenWorkMockPage(
+            body: makeSearchJSON(totalCount: 2, items: [
+                makeIssueJSON(number: 1, title: "Issue one", updatedAt: "2024-01-01T12:00:00Z"),
+                makeIssueJSON(number: 2, title: "Issue two", updatedAt: "2024-01-02T12:00:00Z")
+            ])
+        )
+        let pullRequestPage = OpenWorkMockPage(
+            body: makeSearchJSON(totalCount: 1, items: [
+                makeIssueJSON(
+                    number: 9,
+                    title: "PR nine",
+                    updatedAt: "2024-01-03T12:00:00Z",
+                    isPullRequest: true
+                )
+            ])
+        )
+        registerOpenWorkPages(
+            recorder: recorder,
+            pages: [1: issuePage],
+            pullRequestPages: [1: pullRequestPage]
+        )
+
+        let result = try await makeService(session: makeSession()).fetchOpenWork()
+
+        #expect(result.items.count == 3)
+        #expect(result.matchedCount == 3)
+        #expect(result.fetchedCount == 3)
+        #expect(result.truncated == false)
+        #expect(result.complete == true)
+        #expect(recorder.count == 2)
+        #expect(result.items.first?.number == 9)
+        #expect(Set(result.items.map(\.kind)) == [.issue, .pullRequest])
+
+        let queries = recorder.urls.compactMap { url in
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "q" })?.value
+        }
+        #expect(Set(queries) == [
+            "is:open involves:@me is:issue",
+            "is:open involves:@me is:pull-request"
+        ])
     }
 
     @Test("Follows the next link across multiple pages")
@@ -255,7 +330,7 @@ struct OpenWorkFetchTests {
         #expect(result.fetchedCount == 3)
         #expect(result.truncated == false)
         #expect(result.complete == true)
-        #expect(recorder.count == 2)
+        #expect(recorder.count == 3)
 
         let secondURL = try #require(recorder.urls.last)
         let components = try #require(URLComponents(url: secondURL, resolvingAgainstBaseURL: false))
@@ -326,7 +401,7 @@ struct OpenWorkFetchTests {
         #expect(result.matchedCount == 400)
         #expect(result.truncated == false)
         #expect(result.complete == true)
-        #expect(recorder.count == 4)
+        #expect(recorder.count == 5)
     }
 
     @Test("Page four advertising a next link is truncated after four pages")
@@ -345,7 +420,7 @@ struct OpenWorkFetchTests {
         #expect(result.items.count == 400)
         #expect(result.truncated == true)
         #expect(result.complete == false)
-        #expect(recorder.count == 4)
+        #expect(recorder.count == 5)
     }
 
     @Test("A 404 on page two throws notFound and never becomes an empty success")
@@ -362,7 +437,7 @@ struct OpenWorkFetchTests {
         let error = await fetchError(makeService(session: makeSession()))
 
         #expect(error == .notFound)
-        #expect(recorder.count == 2)
+        #expect(recorder.count == 3)
     }
 
     @Test("401 maps to unauthorized")
