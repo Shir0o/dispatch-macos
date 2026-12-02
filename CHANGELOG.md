@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.3](https://github.com/Shir0o/dispatch-macos/compare/v1.6.2...v1.6.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **github:** split Open Work search into typed queries ([#30](https://github.com/Shir0o/dispatch-macos/issues/30)) ([6a5f43d](https://github.com/Shir0o/dispatch-macos/commit/6a5f43d4ba2009f6945c7a22ed87c507ee923f89))
+* **packaging:** sign Sparkle inside-out and finish sandbox wiring ([#28](https://github.com/Shir0o/dispatch-macos/issues/28)) ([280fc85](https://github.com/Shir0o/dispatch-macos/commit/280fc85f52c6aa86a927ccb0bb512ecdcc4a2007)), closes [#27](https://github.com/Shir0o/dispatch-macos/issues/27)
+
 ## [1.6.2](https://github.com/Shir0o/dispatch-macos/compare/v1.6.1...v1.6.2) (2026-11-20)
 
 
